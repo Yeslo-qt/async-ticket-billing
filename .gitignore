@@ -27,3 +27,17 @@ Thumbs.db
 
 # Local load-test output
 load/results/
+
+# Personal local notes and agent instructions (never commit or push)
+/zadanie.md
+/zametki.md
+/AGENTS.md
+/AGENT.md
+/CLAUDE.md
+/GEMINI.md
+/COPILOT_INSTRUCTIONS.md
+/.cursorrules
+/.windsurfrules
+/.cursor/
+/.claude/
+/.aider*
