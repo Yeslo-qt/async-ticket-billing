@@ -36,6 +36,7 @@ class TestEnvironmentSettings(BaseSettings):
     )
 
     test_database_url: SecretStr
+    test_rabbitmq_url: SecretStr
 
 
 def _build_alembic_config(database_url: str) -> Config:
@@ -69,6 +70,11 @@ async def _ensure_database_exists(database_url: str) -> None:
 @pytest.fixture(scope="session")
 def test_database_url() -> str:
     return TestEnvironmentSettings().test_database_url.get_secret_value()
+
+
+@pytest.fixture(scope="session")
+def test_rabbitmq_url() -> str:
+    return TestEnvironmentSettings().test_rabbitmq_url.get_secret_value()
 
 
 @pytest.fixture(scope="session")

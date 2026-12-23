@@ -1,5 +1,26 @@
 name: async-billing
 
+x-app-build: &app-build
+  context: .
+  dockerfile: Dockerfile
+
+x-app-environment: &app-environment
+  APP_ENV: ${APP_ENV:-development}
+  DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+  RABBITMQ_URL: ${RABBITMQ_URL:?RABBITMQ_URL is required}
+  BOOKING_STRATEGY: ${BOOKING_STRATEGY:-atomic}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
+  DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
+  DB_POOL_TIMEOUT_SECONDS: ${DB_POOL_TIMEOUT_SECONDS:-30}
+  RETRY_AFTER_SECONDS: ${RETRY_AFTER_SECONDS:-1}
+  OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-100}
+  WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-0.5}
+  WORKER_RECONNECT_INITIAL_SECONDS: ${WORKER_RECONNECT_INITIAL_SECONDS:-1}
+  WORKER_RECONNECT_MAX_SECONDS: ${WORKER_RECONNECT_MAX_SECONDS:-30}
+  RABBITMQ_PUBLISH_TIMEOUT_SECONDS: ${RABBITMQ_PUBLISH_TIMEOUT_SECONDS:-10}
+  CONSUMER_PREFETCH_COUNT: ${CONSUMER_PREFETCH_COUNT:-20}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -38,20 +59,9 @@ services:
       start_period: 15s
 
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    build: *app-build
     restart: unless-stopped
-    environment:
-      APP_ENV: ${APP_ENV:-development}
-      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
-      RABBITMQ_URL: ${RABBITMQ_URL:?RABBITMQ_URL is required}
-      BOOKING_STRATEGY: ${BOOKING_STRATEGY:-atomic}
-      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
-      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
-      DB_POOL_TIMEOUT_SECONDS: ${DB_POOL_TIMEOUT_SECONDS:-30}
-      RETRY_AFTER_SECONDS: ${RETRY_AFTER_SECONDS:-1}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    environment: *app-environment
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -63,6 +73,24 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+
+  publisher:
+    build: *app-build
+    command: ["python", "-m", "app.workers.publisher"]
+    restart: unless-stopped
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  consumer:
+    build: *app-build
+    command: ["python", "-m", "app.workers.consumer"]
+    restart: unless-stopped
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:

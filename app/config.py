@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=10, ge=0, le=100)
     db_pool_timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
     retry_after_seconds: int = Field(default=1, ge=1, le=300)
+    outbox_batch_size: int = Field(default=100, ge=1, le=1000)
+    worker_poll_interval_seconds: float = Field(default=0.5, gt=0.0, le=60.0)
+    worker_reconnect_initial_seconds: float = Field(default=1.0, gt=0.0, le=60.0)
+    worker_reconnect_max_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
+    rabbitmq_publish_timeout_seconds: float = Field(default=10.0, gt=0.0, le=120.0)
+    consumer_prefetch_count: int = Field(default=20, ge=1, le=1000)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     @field_validator("database_url")
