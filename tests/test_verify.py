@@ -30,11 +30,11 @@ def _metrics(
         "metrics": {
             "http_reqs": {"count": requests, "rate": 240.5},
             "http_req_duration": {"p(95)": 18500.25},
-            "purchases_201": {"count": status_201},
-            "purchases_409": {"count": status_409},
-            "purchases_402": {"count": status_402},
-            "purchases_5xx": {"count": status_5xx},
-            "purchases_other": {"count": status_other},
+            "reservations_201": {"count": status_201},
+            "reservations_409": {"count": status_409},
+            "reservations_402": {"count": status_402},
+            "reservations_5xx": {"count": status_5xx},
+            "reservations_other": {"count": status_other},
         }
     }
 
@@ -77,7 +77,7 @@ def test_load_summary_checks_reject_wrong_counts_and_5xx() -> None:
 
 def test_k6_summary_reader_rejects_missing_metric(tmp_path: Path) -> None:
     payload = _metrics()
-    del payload["metrics"]["purchases_409"]
+    del payload["metrics"]["reservations_409"]
     summary_path = tmp_path / "summary.json"
     summary_path.write_text(json.dumps(payload), encoding="utf-8")
 

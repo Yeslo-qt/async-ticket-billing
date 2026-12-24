@@ -17,7 +17,7 @@ from app.db import create_database_engine
 from app.models import Account, Event
 
 DEFAULT_EVENT_ID = UUID("11111111-1111-4111-8111-111111111111")
-DEFAULT_EVENT_TITLE = "Last 10 tickets"
+DEFAULT_EVENT_TITLE = "Limited capacity event"
 DEFAULT_PRICE_MINOR = 5_000
 DEFAULT_CAPACITY = 10
 DEFAULT_USER_COUNT = 5_000
@@ -66,7 +66,7 @@ class SeedOptions:
         if self.user_count <= 0 or self.user_count > MAX_USER_INDEX:
             raise ValueError("user_count is outside the supported range")
         if self.initial_balance_minor < self.price_minor:
-            raise ValueError("initial_balance_minor must cover at least one ticket")
+            raise ValueError("initial_balance_minor must cover at least one unit")
 
 
 @dataclass(frozen=True, slots=True)

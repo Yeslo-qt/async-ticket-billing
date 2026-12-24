@@ -10,7 +10,7 @@ class ErrorResponse(BaseModel):
     detail: str
 
 
-class PurchaseResponse(BaseModel):
+class ReservationResponse(BaseModel):
     order_id: UUID
     user_id: UUID
     event_id: UUID

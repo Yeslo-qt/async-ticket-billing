@@ -23,7 +23,7 @@ class OptimisticInventoryStrategy:
         if event is None:
             raise EventNotFoundError
         if event.available <= 0:
-            return ReservationResult(status=ReservationStatus.SOLD_OUT)
+            return ReservationResult(status=ReservationStatus.CAPACITY_EXHAUSTED)
 
         account = await uow.accounts.get_state(user_id)
         if account is None or account.balance_minor < event.price_minor:
@@ -45,6 +45,6 @@ class OptimisticInventoryStrategy:
             raise OptimisticConflictError
 
         return ReservationResult(
-            status=ReservationStatus.PURCHASED,
+            status=ReservationStatus.RESERVED,
             amount_minor=event.price_minor,
         )

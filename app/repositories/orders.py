@@ -21,7 +21,7 @@ class OrderRecord:
 
 
 class OrderRepository:
-    """SQL access to ticket orders."""
+    """SQL access to orders."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session

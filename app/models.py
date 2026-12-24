@@ -61,7 +61,7 @@ class Account(Base):
 
 
 class Event(Base):
-    """Ticket event with a capacity-limited inventory."""
+    """Event with a capacity-limited inventory."""
 
     __tablename__ = "events"
     __table_args__ = (
@@ -94,7 +94,7 @@ class Event(Base):
 
 
 class IdempotencyKey(Base):
-    """Stored result of an idempotent purchase request.
+    """Stored result of an idempotent reservation request.
 
     The user_id intentionally has no foreign key to accounts: a request for an
     unknown user must still be able to persist and replay a 402 response.
@@ -129,7 +129,7 @@ class IdempotencyKey(Base):
 
 
 class Order(Base):
-    """A paid ticket order."""
+    """A paid order for a reserved event unit."""
 
     __tablename__ = "orders"
     __table_args__ = (

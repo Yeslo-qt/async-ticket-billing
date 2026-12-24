@@ -146,12 +146,12 @@ def _headers(
     return {"Idempotency-Key": key, "X-User-Id": str(user_id)}
 
 
-def _purchase_url(event_id: UUID = EVENT_ID) -> str:
-    return f"/api/v1/events/{event_id}/purchase"
+def _reserve_url(event_id: UUID = EVENT_ID) -> str:
+    return f"/api/v1/events/{event_id}/reserve"
 
 
 @pytest.mark.parametrize("strategy", ALL_STRATEGIES)
-async def test_purchase_success_creates_order_and_outbox(
+async def test_reserve_success_creates_order_and_outbox(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
     strategy: BookingStrategyName,
@@ -161,7 +161,7 @@ async def test_purchase_success_creates_order_and_outbox(
     settings = _with_strategy(test_app_settings, strategy)
 
     async with _open_client(settings) as (client, _):
-        response = await client.post(_purchase_url(), headers=_headers())
+        response = await client.post(_reserve_url(), headers=_headers())
 
     assert response.status_code == 201
     body = response.json()
@@ -212,7 +212,7 @@ async def test_purchase_success_creates_order_and_outbox(
 
 
 @pytest.mark.parametrize("strategy", ALL_STRATEGIES)
-async def test_purchase_insufficient_funds_is_cached_without_side_effects(
+async def test_reserve_insufficient_funds_is_cached_without_side_effects(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
     strategy: BookingStrategyName,
@@ -222,8 +222,8 @@ async def test_purchase_insufficient_funds_is_cached_without_side_effects(
     settings = _with_strategy(test_app_settings, strategy)
 
     async with _open_client(settings) as (client, _):
-        first = await client.post(_purchase_url(), headers=_headers(key="poor-key"))
-        replay = await client.post(_purchase_url(), headers=_headers(key="poor-key"))
+        first = await client.post(_reserve_url(), headers=_headers(key="poor-key"))
+        replay = await client.post(_reserve_url(), headers=_headers(key="poor-key"))
 
     assert first.status_code == 402
     assert first.json() == {"detail": "insufficient_funds"}
@@ -241,7 +241,7 @@ async def test_purchase_insufficient_funds_is_cached_without_side_effects(
     assert key_row.response_body == {"detail": "insufficient_funds"}
 
 
-async def test_purchase_unknown_user_returns_402_and_caches_key(
+async def test_reserve_unknown_user_returns_402_and_caches_key(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
 ) -> None:
@@ -249,11 +249,11 @@ async def test_purchase_unknown_user_returns_402_and_caches_key(
 
     async with _open_client(test_app_settings) as (client, _):
         first = await client.post(
-            _purchase_url(),
+            _reserve_url(),
             headers=_headers(key="ghost-key", user_id=OTHER_USER_ID),
         )
         replay = await client.post(
-            _purchase_url(),
+            _reserve_url(),
             headers=_headers(key="ghost-key", user_id=OTHER_USER_ID),
         )
 
@@ -269,7 +269,7 @@ async def test_purchase_unknown_user_returns_402_and_caches_key(
 
 
 @pytest.mark.parametrize("strategy", ALL_STRATEGIES)
-async def test_purchase_sold_out_is_cached_without_side_effects(
+async def test_reserve_capacity_exhausted_is_cached_without_side_effects(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
     strategy: BookingStrategyName,
@@ -279,11 +279,11 @@ async def test_purchase_sold_out_is_cached_without_side_effects(
     settings = _with_strategy(test_app_settings, strategy)
 
     async with _open_client(settings) as (client, _):
-        first = await client.post(_purchase_url(), headers=_headers(key="sold-key"))
-        replay = await client.post(_purchase_url(), headers=_headers(key="sold-key"))
+        first = await client.post(_reserve_url(), headers=_headers(key="capacity-key"))
+        replay = await client.post(_reserve_url(), headers=_headers(key="capacity-key"))
 
     assert first.status_code == 409
-    assert first.json() == {"detail": "sold_out"}
+    assert first.json() == {"detail": "capacity_exhausted"}
     assert replay.status_code == 409
     assert replay.json() == first.json()
     assert replay.headers["Idempotent-Replayed"] == "true"
@@ -292,13 +292,13 @@ async def test_purchase_sold_out_is_cached_without_side_effects(
     assert await _event_state(db_engine) == (0, 0)
     assert await _count(db_engine, Order) == 0
     assert await _count(db_engine, OutboxEvent) == 0
-    key_row = await _idempotency_row(db_engine, key="sold-key")
+    key_row = await _idempotency_row(db_engine, key="capacity-key")
     assert key_row.response_status == 409
-    assert key_row.response_body == {"detail": "sold_out"}
+    assert key_row.response_body == {"detail": "capacity_exhausted"}
 
 
 @pytest.mark.parametrize("strategy", ALL_STRATEGIES)
-async def test_purchase_replay_returns_original_response_once(
+async def test_reserve_replay_returns_original_response_once(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
     strategy: BookingStrategyName,
@@ -308,8 +308,8 @@ async def test_purchase_replay_returns_original_response_once(
     settings = _with_strategy(test_app_settings, strategy)
 
     async with _open_client(settings) as (client, _):
-        first = await client.post(_purchase_url(), headers=_headers(key="replay-key"))
-        replay = await client.post(_purchase_url(), headers=_headers(key="replay-key"))
+        first = await client.post(_reserve_url(), headers=_headers(key="replay-key"))
+        replay = await client.post(_reserve_url(), headers=_headers(key="replay-key"))
 
     assert first.status_code == 201
     assert replay.status_code == 201
@@ -321,7 +321,7 @@ async def test_purchase_replay_returns_original_response_once(
     assert await _count(db_engine, OutboxEvent) == 1
 
 
-async def test_purchase_same_key_other_event_returns_422_and_keeps_original(
+async def test_reserve_same_key_other_event_returns_422_and_keeps_original(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
 ) -> None:
@@ -330,12 +330,12 @@ async def test_purchase_same_key_other_event_returns_422_and_keeps_original(
     await _insert_account(db_engine)
 
     async with _open_client(test_app_settings) as (client, _):
-        original = await client.post(_purchase_url(), headers=_headers(key="shared-key"))
+        original = await client.post(_reserve_url(), headers=_headers(key="shared-key"))
         conflict = await client.post(
-            _purchase_url(SECOND_EVENT_ID),
+            _reserve_url(SECOND_EVENT_ID),
             headers=_headers(key="shared-key"),
         )
-        replay = await client.post(_purchase_url(), headers=_headers(key="shared-key"))
+        replay = await client.post(_reserve_url(), headers=_headers(key="shared-key"))
 
     assert original.status_code == 201
     assert conflict.status_code == 422
@@ -356,7 +356,7 @@ async def test_purchase_same_key_other_event_returns_422_and_keeps_original(
     assert key_row.response_body == original.json()
 
 
-async def test_purchase_missing_or_invalid_headers_returns_400(
+async def test_reserve_missing_or_invalid_headers_returns_400(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
 ) -> None:
@@ -365,19 +365,19 @@ async def test_purchase_missing_or_invalid_headers_returns_400(
 
     async with _open_client(test_app_settings) as (client, _):
         missing_key = await client.post(
-            _purchase_url(),
+            _reserve_url(),
             headers={"X-User-Id": str(USER_ID)},
         )
         missing_user = await client.post(
-            _purchase_url(),
+            _reserve_url(),
             headers={"Idempotency-Key": "key-1"},
         )
         invalid_user = await client.post(
-            _purchase_url(),
+            _reserve_url(),
             headers={"Idempotency-Key": "key-1", "X-User-Id": "not-a-uuid"},
         )
         blank_key = await client.post(
-            _purchase_url(),
+            _reserve_url(),
             headers={"Idempotency-Key": "   ", "X-User-Id": str(USER_ID)},
         )
 
@@ -393,7 +393,7 @@ async def test_purchase_missing_or_invalid_headers_returns_400(
     assert await _account_state(db_engine) == (INITIAL_BALANCE_MINOR, 0)
 
 
-async def test_purchase_unknown_event_returns_404_and_does_not_cache_key(
+async def test_reserve_unknown_event_returns_404_and_does_not_cache_key(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
 ) -> None:
@@ -401,7 +401,7 @@ async def test_purchase_unknown_event_returns_404_and_does_not_cache_key(
 
     async with _open_client(test_app_settings) as (client, _):
         missing = await client.post(
-            _purchase_url(UNKNOWN_EVENT_ID),
+            _reserve_url(UNKNOWN_EVENT_ID),
             headers=_headers(key="fresh-key"),
         )
         assert missing.status_code == 404
@@ -410,7 +410,7 @@ async def test_purchase_unknown_event_returns_404_and_does_not_cache_key(
 
         await _insert_event(db_engine, event_id=UNKNOWN_EVENT_ID)
         retried = await client.post(
-            _purchase_url(UNKNOWN_EVENT_ID),
+            _reserve_url(UNKNOWN_EVENT_ID),
             headers=_headers(key="fresh-key"),
         )
 
@@ -431,7 +431,7 @@ async def test_get_unknown_order_returns_404(
     assert response.json() == {"detail": "order not found"}
 
 
-async def test_purchase_pool_timeout_returns_503_and_does_not_cache_key(
+async def test_reserve_pool_timeout_returns_503_and_does_not_cache_key(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
 ) -> None:
@@ -456,7 +456,7 @@ async def test_purchase_pool_timeout_returns_503_and_does_not_cache_key(
             async with app.state.db_engine.connect() as held_connection:
                 await held_connection.execute(text("SELECT 1"))
                 overloaded = await client.post(
-                    _purchase_url(),
+                    _reserve_url(),
                     headers=_headers(key="pool-key"),
                 )
             assert overloaded.status_code == 503
@@ -466,7 +466,7 @@ async def test_purchase_pool_timeout_returns_503_and_does_not_cache_key(
             assert await _account_state(db_engine) == (INITIAL_BALANCE_MINOR, 0)
 
             retried = await client.post(
-                _purchase_url(),
+                _reserve_url(),
                 headers=_headers(key="pool-key"),
             )
 
@@ -509,7 +509,7 @@ async def test_optimistic_exhausted_retries_returns_503_and_rolls_back_key(
             base_url="http://testserver",
         ) as client:
             response = await client.post(
-                _purchase_url(),
+                _reserve_url(),
                 headers=_headers(key="retry-key"),
             )
 
@@ -568,7 +568,7 @@ async def test_optimistic_retry_releases_pool_connection_during_jitter(
             base_url="http://testserver",
         ) as client:
             response = await client.post(
-                _purchase_url(),
+                _reserve_url(),
                 headers=_headers(key="jitter-key"),
             )
 

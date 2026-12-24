@@ -27,13 +27,13 @@ class PessimisticInventoryStrategy:
         if event is None:
             raise EventNotFoundError
         if event.available <= 0:
-            return ReservationResult(status=ReservationStatus.SOLD_OUT)
+            return ReservationResult(status=ReservationStatus.CAPACITY_EXHAUSTED)
         if account.balance_minor < event.price_minor:
             return ReservationResult(status=ReservationStatus.INSUFFICIENT_FUNDS)
 
         await uow.accounts.debit(user_id, event.price_minor)
         await uow.events.decrement(event_id)
         return ReservationResult(
-            status=ReservationStatus.PURCHASED,
+            status=ReservationStatus.RESERVED,
             amount_minor=event.price_minor,
         )

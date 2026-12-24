@@ -31,7 +31,7 @@ class NaiveReadThenWriteStrategy:
         self._read_barrier = read_barrier
         self._delay_seconds = delay_seconds
 
-    async def purchase(self, event_id: UUID) -> bool:
+    async def reserve(self, event_id: UUID) -> bool:
         async with self._engine.connect() as connection:
             available = int(
                 (
@@ -86,7 +86,7 @@ async def test_naive_read_then_write_oversells_test_table(db_engine: AsyncEngine
             delay_seconds=READ_DELAY_SECONDS,
         )
         results = await asyncio.gather(
-            *(strategy.purchase(EVENT_ID) for _ in range(REQUEST_COUNT))
+            *(strategy.reserve(EVENT_ID) for _ in range(REQUEST_COUNT))
         )
         sold_count = sum(1 for result in results if result)
         async with db_engine.connect() as connection:

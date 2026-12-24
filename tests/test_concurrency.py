@@ -94,7 +94,7 @@ async def _insert_accounts(
         await connection.execute(insert(Account), rows)
 
 
-async def _send_purchase(
+async def _send_reservation(
     client: httpx.AsyncClient,
     *,
     event_id: UUID,
@@ -102,7 +102,7 @@ async def _send_purchase(
     user_id: UUID,
 ) -> httpx.Response:
     return await client.post(
-        f"/api/v1/events/{event_id}/purchase",
+        f"/api/v1/events/{event_id}/reserve",
         headers={
             "Idempotency-Key": idempotency_key,
             "X-User-Id": str(user_id),
@@ -110,14 +110,14 @@ async def _send_purchase(
     )
 
 
-async def _send_concurrent_purchases(
+async def _send_concurrent_reservations(
     client: httpx.AsyncClient,
     *,
     event_id: UUID,
     requests: list[tuple[str, UUID]],
 ) -> list[httpx.Response]:
     tasks = [
-        _send_purchase(
+        _send_reservation(
             client,
             event_id=event_id,
             idempotency_key=key,
@@ -167,7 +167,7 @@ async def _idempotency_status_counts(engine: AsyncEngine) -> dict[int, int]:
 
 
 @pytest.mark.parametrize("strategy", ALL_STRATEGIES)
-async def test_500_concurrent_purchases_sell_exactly_capacity(
+async def test_500_concurrent_reservations_consume_exact_capacity(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
     strategy: BookingStrategyName,
@@ -181,7 +181,7 @@ async def test_500_concurrent_purchases_sell_exactly_capacity(
     requests = [(f"bulk-key-{index}", user_id) for index, user_id in enumerate(user_ids)]
 
     async with _open_concurrent_client(settings) as client:
-        responses = await _send_concurrent_purchases(
+        responses = await _send_concurrent_reservations(
             client,
             event_id=EVENT_ID,
             requests=requests,
@@ -213,47 +213,47 @@ async def test_500_concurrent_purchases_sell_exactly_capacity(
 
 
 @pytest.mark.parametrize("strategy", ALL_STRATEGIES)
-async def test_one_user_with_balance_for_three_tickets_buys_exactly_three(
+async def test_one_user_with_balance_for_three_units_reserves_exactly_three(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
     strategy: BookingStrategyName,
 ) -> None:
     request_count = 100
-    tickets_affordable = 3
+    units_affordable = 3
     user_id = _user_id(1)
     await _insert_event(db_engine)
     await _insert_accounts(
         db_engine,
         [user_id],
-        balance_minor=tickets_affordable * PRICE_MINOR,
+        balance_minor=units_affordable * PRICE_MINOR,
     )
     settings = _concurrency_settings(test_app_settings, strategy)
     requests = [(f"single-user-key-{index}", user_id) for index in range(request_count)]
 
     async with _open_concurrent_client(settings) as client:
-        responses = await _send_concurrent_purchases(
+        responses = await _send_concurrent_reservations(
             client,
             event_id=EVENT_ID,
             requests=requests,
         )
 
     statuses = [response.status_code for response in responses]
-    assert statuses.count(201) == tickets_affordable
-    assert statuses.count(402) == request_count - tickets_affordable
+    assert statuses.count(201) == units_affordable
+    assert statuses.count(402) == request_count - units_affordable
     assert set(statuses) == {201, 402}
 
-    assert await _event_available(db_engine) == CAPACITY - tickets_affordable
-    assert await _count(db_engine, Order) == tickets_affordable
-    assert await _count(db_engine, OutboxEvent) == tickets_affordable
+    assert await _event_available(db_engine) == CAPACITY - units_affordable
+    assert await _count(db_engine, Order) == units_affordable
+    assert await _count(db_engine, OutboxEvent) == units_affordable
     assert await _count(db_engine, IdempotencyKey) == request_count
     amount_sum = int(
         await _scalar(db_engine, select(func.coalesce(func.sum(Order.amount_minor), 0)))
     )
-    assert amount_sum == tickets_affordable * PRICE_MINOR
+    assert amount_sum == units_affordable * PRICE_MINOR
     assert await _account_balances(db_engine) == [0]
     assert await _idempotency_status_counts(db_engine) == {
-        201: tickets_affordable,
-        402: request_count - tickets_affordable,
+        201: units_affordable,
+        402: request_count - units_affordable,
     }
 
 
@@ -272,7 +272,7 @@ async def test_50_concurrent_same_key_return_single_order_and_replays(
     requests = [("same-key", user_id) for _ in range(request_count)]
 
     async with _open_concurrent_client(settings) as client:
-        responses = await _send_concurrent_purchases(
+        responses = await _send_concurrent_reservations(
             client,
             event_id=EVENT_ID,
             requests=requests,

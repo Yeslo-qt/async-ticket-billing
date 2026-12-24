@@ -25,7 +25,7 @@ from scripts.seed import (
 )
 
 EXPECTED_CREATED = 10
-EXPECTED_SOLD_OUT = 4990
+EXPECTED_CAPACITY_EXHAUSTED = 4990
 EXPECTED_REQUESTS = 5000
 EXPECTED_OUTBOX_EVENTS = 10
 DELIVERY_POLL_INTERVAL_SECONDS = 0.5
@@ -68,11 +68,11 @@ class VerificationReport:
 
 def load_summary_from_metrics(metrics: dict[str, Any]) -> LoadSummary:
     requests = K6SummaryReader._metric_count(metrics, "http_reqs")
-    status_201 = K6SummaryReader._metric_count(metrics, "purchases_201")
-    status_409 = K6SummaryReader._metric_count(metrics, "purchases_409")
-    status_402 = K6SummaryReader._metric_count(metrics, "purchases_402")
-    status_5xx = K6SummaryReader._metric_count(metrics, "purchases_5xx")
-    status_other = K6SummaryReader._metric_count(metrics, "purchases_other")
+    status_201 = K6SummaryReader._metric_count(metrics, "reservations_201")
+    status_409 = K6SummaryReader._metric_count(metrics, "reservations_409")
+    status_402 = K6SummaryReader._metric_count(metrics, "reservations_402")
+    status_5xx = K6SummaryReader._metric_count(metrics, "reservations_5xx")
+    status_other = K6SummaryReader._metric_count(metrics, "reservations_other")
     rps = K6SummaryReader._metric_number(metrics, "http_reqs", "rate")
     p95_ms = K6SummaryReader._metric_number(metrics, "http_req_duration", "p(95)")
     return LoadSummary(
@@ -139,7 +139,7 @@ class LoadSummaryChecks:
         return [
             CheckResult("load.requests", summary.requests == EXPECTED_REQUESTS, EXPECTED_REQUESTS, summary.requests),
             CheckResult("load.status_201", summary.status_201 == EXPECTED_CREATED, EXPECTED_CREATED, summary.status_201),
-            CheckResult("load.status_409", summary.status_409 == EXPECTED_SOLD_OUT, EXPECTED_SOLD_OUT, summary.status_409),
+            CheckResult("load.status_409", summary.status_409 == EXPECTED_CAPACITY_EXHAUSTED, EXPECTED_CAPACITY_EXHAUSTED, summary.status_409),
             CheckResult("load.status_402", summary.status_402 == 0, 0, summary.status_402),
             CheckResult("load.status_5xx", summary.status_5xx == 0, 0, summary.status_5xx),
             CheckResult("load.status_other", summary.status_other == 0, 0, summary.status_other),
@@ -149,7 +149,7 @@ class LoadSummaryChecks:
 
 
 class DatabaseInvariantVerifier:
-    """Checks purchase invariants and final delivery state in PostgreSQL."""
+    """Checks reservation invariants and final delivery state in PostgreSQL."""
 
     def __init__(self, engine: AsyncEngine, event_id: UUID) -> None:
         self._engine = engine
@@ -280,7 +280,7 @@ class DatabaseInvariantVerifier:
             CheckResult("db.accounts_balance_sum", int(row["balance_sum"]) == expected_total, expected_total, int(row["balance_sum"])),
             CheckResult("db.accounts_negative_count", row["negative_count"] == 0, 0, row["negative_count"]),
             CheckResult("db.accounts_reduced_count", row["reduced_count"] == EXPECTED_CREATED, EXPECTED_CREATED, row["reduced_count"]),
-            CheckResult("db.accounts_untouched_count", row["untouched_count"] == EXPECTED_SOLD_OUT, EXPECTED_SOLD_OUT, row["untouched_count"]),
+            CheckResult("db.accounts_untouched_count", row["untouched_count"] == EXPECTED_CAPACITY_EXHAUSTED, EXPECTED_CAPACITY_EXHAUSTED, row["untouched_count"]),
             CheckResult("db.accounts_unexpected_count", row["unexpected_count"] == 0, 0, row["unexpected_count"]),
             CheckResult("db.buyer_balance_mismatches", buyer_balance_mismatches == 0, 0, buyer_balance_mismatches),
             CheckResult("db.reduced_without_order", reduced_without_order == 0, 0, reduced_without_order),
@@ -292,7 +292,7 @@ class DatabaseInvariantVerifier:
                 text(
                     "SELECT count(*) AS key_count, "
                     "count(*) FILTER (WHERE response_status = 201) AS created_count, "
-                    "count(*) FILTER (WHERE response_status = 409) AS sold_out_count, "
+                    "count(*) FILTER (WHERE response_status = 409) AS capacity_exhausted_count, "
                     "count(*) FILTER (WHERE response_status IS NULL) AS pending_count, "
                     "count(*) FILTER (WHERE response_status NOT IN (201, 409)) AS unexpected_status_count, "
                     "count(*) FILTER (WHERE response_body IS NULL) AS missing_body_count "
@@ -300,13 +300,13 @@ class DatabaseInvariantVerifier:
                 )
             )
         ).mappings().one()
-        sold_out_body_mismatches = int(
+        capacity_exhausted_body_mismatches = int(
             (
                 await session.execute(
                     text(
                         "SELECT count(*) FROM idempotency_keys "
                         "WHERE response_status = 409 "
-                        "AND response_body IS DISTINCT FROM '{\"detail\":\"sold_out\"}'::jsonb"
+                        "AND response_body IS DISTINCT FROM '{\"detail\":\"capacity_exhausted\"}'::jsonb"
                     )
                 )
             ).scalar_one()
@@ -330,11 +330,11 @@ class DatabaseInvariantVerifier:
         return [
             CheckResult("db.idempotency_keys_count", row["key_count"] == DEFAULT_USER_COUNT, DEFAULT_USER_COUNT, row["key_count"]),
             CheckResult("db.idempotency_created_count", row["created_count"] == EXPECTED_CREATED, EXPECTED_CREATED, row["created_count"]),
-            CheckResult("db.idempotency_sold_out_count", row["sold_out_count"] == EXPECTED_SOLD_OUT, EXPECTED_SOLD_OUT, row["sold_out_count"]),
+            CheckResult("db.idempotency_capacity_exhausted_count", row["capacity_exhausted_count"] == EXPECTED_CAPACITY_EXHAUSTED, EXPECTED_CAPACITY_EXHAUSTED, row["capacity_exhausted_count"]),
             CheckResult("db.idempotency_pending_count", row["pending_count"] == 0, 0, row["pending_count"]),
             CheckResult("db.idempotency_unexpected_status_count", row["unexpected_status_count"] == 0, 0, row["unexpected_status_count"]),
             CheckResult("db.idempotency_missing_body_count", row["missing_body_count"] == 0, 0, row["missing_body_count"]),
-            CheckResult("db.idempotency_sold_out_body_mismatches", sold_out_body_mismatches == 0, 0, sold_out_body_mismatches),
+            CheckResult("db.idempotency_capacity_exhausted_body_mismatches", capacity_exhausted_body_mismatches == 0, 0, capacity_exhausted_body_mismatches),
             CheckResult("db.idempotency_key_order_mismatches", key_order_mismatches == 0, 0, key_order_mismatches),
         ]
 
@@ -521,7 +521,7 @@ class VerificationApplication:
 def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m scripts.verify",
-        description="Verify load-test results and PostgreSQL purchase invariants.",
+        description="Verify load-test results and PostgreSQL reservation invariants.",
     )
     parser.add_argument(
         "--summary",

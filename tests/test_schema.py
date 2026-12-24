@@ -199,7 +199,7 @@ async def test_outbox_defaults_and_allowed_idempotency_response(db_engine: Async
                 "INSERT INTO idempotency_keys "
                 "(id, user_id, key, request_hash, response_status, response_body) "
                 "VALUES (CAST(:id AS uuid), CAST(:user_id AS uuid), 'ok-key', :hash, "
-                "201, '{\"status\":\"purchased\"}'::jsonb)"
+                "201, '{\"status\":\"reserved\"}'::jsonb)"
             ),
             {"id": key_id, "user_id": uuid4(), "hash": "d" * 64},
         )

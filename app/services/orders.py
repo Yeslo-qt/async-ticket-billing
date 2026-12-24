@@ -10,7 +10,7 @@ from app.repositories.uow import UnitOfWork
 
 
 class OrderService:
-    """Reads persisted ticket orders."""
+    """Reads persisted orders."""
 
     def __init__(self, *, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory

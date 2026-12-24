@@ -6,7 +6,7 @@ class BookingError(Exception):
 
 
 class EventNotFoundError(BookingError):
-    """Raised when a ticket event does not exist."""
+    """Raised when an event does not exist."""
 
 
 class OrderNotFoundError(BookingError):
@@ -18,7 +18,7 @@ class OptimisticConflictError(BookingError):
 
 
 class BookingServiceUnavailableError(BookingError):
-    """Raised when a purchase cannot be completed due to transient service conditions."""
+    """Raised when a reservation cannot be completed due to transient service conditions."""
 
 
 class RetriesExhaustedError(BookingServiceUnavailableError):

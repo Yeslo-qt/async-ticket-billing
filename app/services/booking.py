@@ -25,7 +25,7 @@ MAX_JITTER_SECONDS = 0.05
 
 
 @dataclass(frozen=True)
-class PurchaseResult:
+class BookingResult:
     status_code: int
     body: dict[str, Any]
     replayed: bool
@@ -40,7 +40,7 @@ class _RejectedReservation(Exception):
 
 
 class BookingService:
-    """Orchestrates idempotent ticket purchases inside short PostgreSQL transactions."""
+    """Orchestrates idempotent event-capacity reservations inside short PostgreSQL transactions."""
 
     def __init__(
         self,
@@ -54,17 +54,17 @@ class BookingService:
         self._max_attempts = max_attempts
         self._sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
 
-    async def purchase(
+    async def reserve(
         self,
         *,
         user_id: UUID,
         event_id: UUID,
         idempotency_key: str,
         request_hash: str,
-    ) -> PurchaseResult:
+    ) -> BookingResult:
         for attempt in range(1, self._max_attempts + 1):
             try:
-                return await self._purchase_once(
+                return await self._reserve_once(
                     user_id=user_id,
                     event_id=event_id,
                     idempotency_key=idempotency_key,
@@ -76,14 +76,14 @@ class BookingService:
                 await self._sleep(random.uniform(MIN_JITTER_SECONDS, MAX_JITTER_SECONDS))
         raise RetriesExhaustedError
 
-    async def _purchase_once(
+    async def _reserve_once(
         self,
         *,
         user_id: UUID,
         event_id: UUID,
         idempotency_key: str,
         request_hash: str,
-    ) -> PurchaseResult:
+    ) -> BookingResult:
         async with self._session_factory() as session:
             async with session.begin():
                 uow = UnitOfWork(session)
@@ -115,19 +115,19 @@ class BookingService:
         user_id: UUID,
         idempotency_key: str,
         request_hash: str,
-    ) -> PurchaseResult:
+    ) -> BookingResult:
         record = await uow.idempotency.get(user_id=user_id, key=idempotency_key)
         if record is None:
             raise BookingServiceUnavailableError("idempotency key could not be resolved")
         if record.request_hash != request_hash:
-            return PurchaseResult(
+            return BookingResult(
                 status_code=422,
                 body={"detail": "idempotency key reused with a different request"},
                 replayed=False,
             )
         if record.response_status is None or record.response_body is None:
             raise BookingServiceUnavailableError("idempotency response is not ready")
-        return PurchaseResult(
+        return BookingResult(
             status_code=record.response_status,
             body=record.response_body,
             replayed=True,
@@ -140,7 +140,7 @@ class BookingService:
         key_id: UUID,
         user_id: UUID,
         event_id: UUID,
-    ) -> PurchaseResult:
+    ) -> BookingResult:
         try:
             async with uow.session.begin_nested():
                 await self._ensure_event_available(uow, event_id)
@@ -149,10 +149,10 @@ class BookingService:
                     user_id=user_id,
                     event_id=event_id,
                 )
-                if reservation.status is not ReservationStatus.PURCHASED:
+                if reservation.status is not ReservationStatus.RESERVED:
                     raise _RejectedReservation(reservation.status)
                 if reservation.amount_minor is None:
-                    raise BookingServiceUnavailableError("purchased reservation has no amount")
+                    raise BookingServiceUnavailableError("reserved unit has no amount")
 
                 order_id = uuid4()
                 await uow.orders.add(
@@ -184,7 +184,7 @@ class BookingService:
                     status_code=201,
                     body=success_body,
                 )
-                return PurchaseResult(status_code=201, body=success_body, replayed=False)
+                return BookingResult(status_code=201, body=success_body, replayed=False)
         except _RejectedReservation as rejected:
             status_code, rejection_body = self._rejection_response(rejected.status)
             await uow.idempotency.save_response(
@@ -192,7 +192,7 @@ class BookingService:
                 status_code=status_code,
                 body=rejection_body,
             )
-            return PurchaseResult(
+            return BookingResult(
                 status_code=status_code,
                 body=rejection_body,
                 replayed=False,
@@ -203,11 +203,11 @@ class BookingService:
         if event is None:
             raise EventNotFoundError
         if event.available <= 0:
-            raise _RejectedReservation(ReservationStatus.SOLD_OUT)
+            raise _RejectedReservation(ReservationStatus.CAPACITY_EXHAUSTED)
 
     def _rejection_response(self, status: ReservationStatus) -> tuple[int, dict[str, Any]]:
-        if status is ReservationStatus.SOLD_OUT:
-            return 409, {"detail": "sold_out"}
+        if status is ReservationStatus.CAPACITY_EXHAUSTED:
+            return 409, {"detail": "capacity_exhausted"}
         if status is ReservationStatus.INSUFFICIENT_FUNDS:
             return 402, {"detail": "insufficient_funds"}
         raise ValueError(f"Unexpected rejection status: {status!r}")

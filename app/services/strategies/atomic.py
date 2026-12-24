@@ -23,7 +23,7 @@ class AtomicInventoryStrategy:
         if event is None:
             raise EventNotFoundError
         if event.available <= 0:
-            return ReservationResult(status=ReservationStatus.SOLD_OUT)
+            return ReservationResult(status=ReservationStatus.CAPACITY_EXHAUSTED)
 
         debited = await uow.accounts.debit_conditional(user_id, event.price_minor)
         if not debited:
@@ -31,9 +31,9 @@ class AtomicInventoryStrategy:
 
         decremented = await uow.events.decrement_conditional(event_id)
         if not decremented:
-            return ReservationResult(status=ReservationStatus.SOLD_OUT)
+            return ReservationResult(status=ReservationStatus.CAPACITY_EXHAUSTED)
 
         return ReservationResult(
-            status=ReservationStatus.PURCHASED,
+            status=ReservationStatus.RESERVED,
             amount_minor=event.price_minor,
         )

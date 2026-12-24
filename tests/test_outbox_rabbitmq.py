@@ -281,7 +281,7 @@ async def _insert_account(
         )
 
 
-async def _create_purchase(
+async def _create_reservation(
     db_engine: AsyncEngine,
     settings: Settings,
 ) -> tuple[UUID, OutboxEvent]:
@@ -289,7 +289,7 @@ async def _create_purchase(
     await _insert_account(db_engine)
     async with _open_client(settings) as client:
         response = await client.post(
-            f"/api/v1/events/{EVENT_ID}/purchase",
+            f"/api/v1/events/{EVENT_ID}/reserve",
             headers={
                 "Idempotency-Key": "rabbitmq-test-key",
                 "X-User-Id": str(USER_ID),
@@ -459,7 +459,7 @@ async def test_publisher_marks_published_only_after_confirmed_routable_publish(
         await connection.close()
 
 
-async def test_purchase_succeeds_with_rabbitmq_stopped_and_delivers_after_start(
+async def test_reservation_succeeds_with_rabbitmq_stopped_and_delivers_after_start(
     db_engine: AsyncEngine,
     test_app_settings: Settings,
     test_rabbitmq_url: str,
@@ -481,7 +481,7 @@ async def test_purchase_succeeds_with_rabbitmq_stopped_and_delivers_after_start(
             description="RabbitMQ to stop",
         )
 
-        order_id, outbox_row = await _create_purchase(db_engine, settings)
+        order_id, outbox_row = await _create_reservation(db_engine, settings)
         assert outbox_row.published_at is None
         assert await _count(db_engine, Order) == 1
         assert await _count(db_engine, OutboxEvent) == 1
@@ -565,7 +565,7 @@ async def test_publisher_crash_after_confirm_redelivers_and_consumer_deduplicate
     worker_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     settings = _worker_settings(test_app_settings, test_rabbitmq_url)
-    order_id, outbox_row = await _create_purchase(db_engine, settings)
+    order_id, outbox_row = await _create_reservation(db_engine, settings)
     tracking_service = TrackingNotificationService(
         session_factory=worker_session_factory
     )

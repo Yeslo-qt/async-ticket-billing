@@ -1,8 +1,8 @@
-# Async Billing — бронирование билетов со списанием баланса
+# Async Billing — резервирование лимитированного ресурса со списанием баланса
 
-Production-ready сервис на Python 3.12 / FastAPI / PostgreSQL 16 / RabbitMQ 4.1: покупка билета, списание баланса, идемпотентность запросов, три стратегии работы с конкурентным остатком и transactional outbox с at-least-once доставкой.
+Production-ready сервис на Python 3.12 / FastAPI / PostgreSQL 16 / RabbitMQ 4.1: резервирование единицы лимита события, списание баланса, идемпотентность запросов, три стратегии работы с конкурентным остатком и transactional outbox с at-least-once доставкой.
 
-Главный сценарий: **5000 одновременных запросов на последние 10 билетов**. Ожидаемый результат: 10 ответов `201`, 4990 ответов `409`, ноль `5xx`; продано не больше `capacity`, балансы не уходят в минус.
+Главный сценарий: **5000 одновременных запросов на 10 единиц лимита события**. Ожидаемый результат: 10 ответов `201`, 4990 ответов `409`, ноль `5xx`; зарезервировано не больше `capacity`, балансы не уходят в минус.
 
 ## Стек
 
@@ -16,14 +16,14 @@ Production-ready сервис на Python 3.12 / FastAPI / PostgreSQL 16 / Rabbi
 
 ## Структура
 
-- `app/endpoints/` — HTTP API: `/health`, покупка, чтение заказа.
+- `app/endpoints/` — HTTP API: `/health`, резервирование, чтение заказа.
 - `app/services/` — `BookingService`, стратегии `pessimistic` / `optimistic` / `atomic`, идемпотентность, обработка событий.
 - `app/repositories/` — SQL-репозитории и `UnitOfWork`.
 - `app/workers/` — топология RabbitMQ, publisher outbox, consumer, exponential backoff.
 - `alembic/` — миграции (схема заморожена после фазы 1).
-- `scripts/seed.py` — детерминированные данные для нагрузки: событие на 10 билетов и 5000 пользователей.
+- `scripts/seed.py` — детерминированные данные для нагрузки: событие с лимитом 10 единиц и 5000 пользователей.
 - `scripts/verify.py` — проверка результатов k6 и инвариантов в PostgreSQL.
-- `load/purchase.js` — сценарий k6: 5000 VU, по одному запросу на VU.
+- `load/reserve.js` — сценарий k6: 5000 VU, по одному запросу на VU.
 - `tests/` — тесты на реальных PostgreSQL и RabbitMQ.
 
 ## Быстрый старт (PowerShell)
@@ -55,14 +55,14 @@ docker compose exec -T app python -m scripts.seed --reset
 
 `--reset` запрещён при `APP_ENV=production`; он очищает бизнес-таблицы и создаёт seed заново.
 
-`/health` проверяет только PostgreSQL. RabbitMQ может быть остановлен: покупки продолжают работать, а publisher и consumer переподключаются с exponential backoff.
+`/health` проверяет только PostgreSQL. RabbitMQ может быть остановлен: резервирования продолжают работать, а publisher и consumer переподключаются с exponential backoff.
 
 ## API
 
-### Покупка одного билета
+### Резервирование единицы лимита события
 
 ```http
-POST /api/v1/events/{event_id}/purchase
+POST /api/v1/events/{event_id}/reserve
 Idempotency-Key: <ключ>
 X-User-Id: <UUID пользователя>
 ```
@@ -71,9 +71,9 @@ X-User-Id: <UUID пользователя>
 
 | Статус | Значение |
 | --- | --- |
-| `201` | Билет куплен; в ответе `order_id`, `user_id`, `event_id`, `amount_minor` |
+| `201` | Единица лимита зарезервирована; в ответе `order_id`, `user_id`, `event_id`, `amount_minor` |
 | `402` | `insufficient_funds` — недостаточно средств или пользователь не найден |
-| `409` | `sold_out` — билеты закончились |
+| `409` | `capacity_exhausted` — лимит `capacity` исчерпан |
 | `400` | Нет `Idempotency-Key` или `X-User-Id`, либо они некорректны |
 | `422` | Тот же ключ идемпотентности использован с другим запросом |
 | `503` | Перегрузка / таймаут пула / исчерпаны попытки optimistic; содержит `Retry-After` |
@@ -89,7 +89,7 @@ $headers = @{
   "X-User-Id"       = "00000000-0000-4000-8000-000000000001"
 }
 Invoke-WebRequest -Method Post `
-  -Uri "http://127.0.0.1:8000/api/v1/events/11111111-1111-4111-8111-111111111111/purchase" `
+  -Uri "http://127.0.0.1:8000/api/v1/events/11111111-1111-4111-8111-111111111111/reserve" `
   -Headers $headers
 ```
 
@@ -109,25 +109,25 @@ GET /health
 
 Ответ: `{"status":"ok","database":"ok"}`. Проверяется только PostgreSQL.
 
-## Поток покупки
+## Поток резервирования
 
 ```mermaid
 flowchart TD
-    A["POST /purchase<br/>Idempotency-Key + X-User-Id"] --> B["Валидация заголовков"]
+    A["POST /reserve<br/>Idempotency-Key + X-User-Id"] --> B["Валидация заголовков"]
     B -->|нет/некорректно| E400["400"]
     B --> C["INSERT idempotency_keys<br/>ON CONFLICT DO NOTHING RETURNING"]
     C -->|ключ уже есть| D["Прочитать сохранённый ответ<br/>hash не совпал: 422<br/>иначе replay с Idempotent-Replayed: true"]
     C -->|ключ вставлен| S["SAVEPOINT"]
     S --> F["Проверка события и быстрый отказ<br/>при available = 0"]
     F --> G["InventoryStrategy:<br/>pessimistic / optimistic / atomic"]
-    G -->|PURCHASED| H["UPDATE accounts и events<br/>INSERT orders и outbox_events<br/>сохранить 201 в ключе"]
-    G -->|SOLD_OUT / INSUFFICIENT_FUNDS| I["ROLLBACK TO SAVEPOINT<br/>сохранить только 409 / 402"]
+    G -->|RESERVED| H["UPDATE accounts и events<br/>INSERT orders и outbox_events<br/>сохранить 201 в ключе"]
+    G -->|CAPACITY_EXHAUSTED / INSUFFICIENT_FUNDS| I["ROLLBACK TO SAVEPOINT<br/>сохранить только 409 / 402"]
     H --> J["COMMIT одной транзакции READ COMMITTED"]
     I --> J
     J --> K["Ответ клиенту"]
 ```
 
-Внутри транзакции покупки нет сетевых вызовов, кроме PostgreSQL. Списание баланса, уменьшение остатка, заказ, запись в outbox и ответ ключа идемпотентности фиксируются одной транзакцией. Для optimistic-стратегии конфликт версий откатывает всю транзакцию, jitter-пауза выполняется без удержания соединения пула, максимум 15 попыток, затем `503`.
+Внутри транзакции резервирования нет сетевых вызовов, кроме PostgreSQL. Списание баланса, уменьшение остатка, заказ, запись в outbox и ответ ключа идемпотентности фиксируются одной транзакцией. Для optimistic-стратегии конфликт версий откатывает всю транзакцию, jitter-пауза выполняется без удержания соединения пула, максимум 15 попыток, затем `503`.
 
 ## Стратегии
 
@@ -143,7 +143,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    T["COMMIT покупки"] --> O["outbox_events<br/>published_at IS NULL"]
+    T["COMMIT резервирования"] --> O["outbox_events<br/>published_at IS NULL"]
     O --> P["Publisher<br/>FOR UPDATE SKIP LOCKED, batch"]
     P -->|"publish persistent + confirm + mandatory"| X["Direct exchange<br/>billing.events"]
     X -->|"routing key order.created"| Q["Quorum queue<br/>billing.order-notifications<br/>x-delivery-limit=5"]
@@ -163,7 +163,7 @@ flowchart LR
 
 ## Нагрузочное тестирование
 
-Сценарий `load/purchase.js` запускает k6 в Docker-сети Compose, создаёт 5000 VU (`per-vu-iterations`, по одному запросу на VU) и жёстко проверяет:
+Сценарий `load/reserve.js` запускает k6 в Docker-сети Compose, создаёт 5000 VU (`per-vu-iterations`, по одному запросу на VU) и жёстко проверяет:
 
 - всего запросов: `5000`;
 - `201`: `10`;
@@ -185,7 +185,7 @@ docker run --rm --network async-billing_default `
   -v "${PWD}\load\results:/results" `
   grafana/k6 run --quiet `
   --summary-export=/results/atomic-1.json `
-  /scripts/purchase.js
+  /scripts/reserve.js
 ```
 
 Проверка результатов нагрузки и инвариантов в PostgreSQL:
@@ -199,9 +199,9 @@ docker compose exec -T app python -m scripts.verify --summary /tmp/k6-summary.js
 
 - счётчики k6: ровно `5000` запросов, `10 × 201`, `4990 × 409`, ноль `402`, `5xx` и прочих;
 - событие: `capacity = 10`, `price_minor = 5000`, `available = 0`;
-- ровно 10 заказов, 10 уникальных покупателей, сумму списаний `10 × price_minor`;
-- 5000 счетов: 10 уменьшенных на цену билета, 4990 нетронутых, отсутствие отрицательных балансов;
-- 5000 ключей идемпотентности: `10 × 201`, `4990 × 409` с телом `sold_out`, без незавершённых ключей;
+- ровно 10 заказов, 10 уникальных пользователей, сумму списаний `10 × price_minor`;
+- 5000 счетов: 10 уменьшенных на цену единицы, 4990 нетронутых, отсутствие отрицательных балансов;
+- 5000 ключей идемпотентности: `10 × 201`, `4990 × 409` с телом `capacity_exhausted`, без незавершённых ключей;
 - ровно 10 записей outbox с корректным payload и связью с заказами;
 - доставку: 10 опубликованных outbox-событий, 10 записей `processed_messages`, 10 записей `order_notifications`;
 - при расхождении скрипт завершается с ненулевым кодом.
@@ -224,7 +224,7 @@ docker compose up -d --no-deps --force-recreate app
 
 Замеры выполнены 2026-12-23 на Docker Desktop (Windows), полный стек Compose: приложение с 2 uvicorn-воркерами, PostgreSQL 16, RabbitMQ 4.1, publisher и consumer. Для каждой стратегии выполнено по 3 прогона, каждый прогон дополнительно проверен `scripts/verify.py`; все 9 проверок — `status: ok`, `failed_count: 0`.
 
-RPS — общий `http_reqs.rate` k6 за прогон; p95 — `http_req_duration` по всем запросам, включая ожидание в очереди при одновременном всплеске 5000 VU. «Конфликты» — бизнес-отказы `409 sold_out`.
+RPS — общий `http_reqs.rate` k6 за прогон; p95 — `http_req_duration` по всем запросам, включая ожидание в очереди при одновременном всплеске 5000 VU. «Конфликты» — бизнес-отказы `409 capacity_exhausted`.
 
 | Стратегия | RPS (3 прогона) | Средний RPS | p95, мс (3 прогона) | Средний p95, мс | Конфликты 409 (в каждом прогоне) | 5xx |
 | --- | --- | ---: | --- | ---: | ---: | ---: |
@@ -261,6 +261,6 @@ docker compose stop
 - Аутентификация и авторизация вне объёма: пользователь передаётся заголовком `X-User-Id`.
 - Гарантия доставки событий — только **at-least-once**, не exactly-once.
 - Схема БД заморожена после фазы 1; изменения требуют предварительного согласования.
-- Сервис не зависит от RabbitMQ в горячем пути покупки; при остановленном брокере покупки продолжаются, события остаются в outbox до восстановления.
+- Сервис не зависит от RabbitMQ в горячем пути резервирования; при остановленном брокере резервирования продолжаются, события остаются в outbox до восстановления.
 - При перегрузке пула и исчерпании 15 optimistic-попыток возвращается `503` с `Retry-After`; такой ответ не кешируется ключом идемпотентности.
 - Секреты хранятся только в локальном `.env`, который игнорируется Git; в репозитории находится безопасный `.env.example`.

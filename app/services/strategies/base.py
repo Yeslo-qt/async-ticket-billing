@@ -9,8 +9,8 @@ from app.repositories.uow import UnitOfWork
 
 
 class ReservationStatus(str, Enum):
-    PURCHASED = "purchased"
-    SOLD_OUT = "sold_out"
+    RESERVED = "reserved"
+    CAPACITY_EXHAUSTED = "capacity_exhausted"
     INSUFFICIENT_FUNDS = "insufficient_funds"
 
 
@@ -21,7 +21,7 @@ class ReservationResult:
 
 
 class InventoryStrategy(Protocol):
-    """Contended ticket reservation strategy operating inside the caller's transaction."""
+    """Contended capacity reservation strategy operating inside the caller's transaction."""
 
     name: str
 

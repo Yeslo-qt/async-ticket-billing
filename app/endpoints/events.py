@@ -15,7 +15,7 @@ from app.services.idempotency import build_request_hash, parse_request_body
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/events", tags=["purchases"])
+router = APIRouter(prefix="/api/v1/events", tags=["reservations"])
 
 MAX_IDEMPOTENCY_KEY_LENGTH = 255
 
@@ -37,8 +37,8 @@ def _parse_user_id(value: str | None) -> UUID:
         raise HTTPException(status_code=400, detail="invalid X-User-Id") from None
 
 
-@router.post("/{event_id}/purchase", summary="Purchase one ticket")
-async def purchase_ticket(
+@router.post("/{event_id}/reserve", summary="Reserve one unit of event capacity")
+async def reserve_event(
     event_id: UUID,
     request: Request,
     settings: SettingsDependency,
@@ -57,7 +57,7 @@ async def purchase_ticket(
     request_hash = build_request_hash(event_id=event_id, body=normalized_body)
 
     try:
-        result = await booking_service.purchase(
+        result = await booking_service.reserve(
             user_id=user_id,
             event_id=event_id,
             idempotency_key=key,
@@ -66,14 +66,14 @@ async def purchase_ticket(
     except EventNotFoundError:
         raise HTTPException(status_code=404, detail="event not found") from None
     except BookingServiceUnavailableError:
-        logger.warning("purchase_service_unavailable")
+        logger.warning("reservation_service_unavailable")
         raise HTTPException(
             status_code=503,
             detail="service unavailable",
             headers={"Retry-After": str(settings.retry_after_seconds)},
         ) from None
     except SQLAlchemyTimeoutError:
-        logger.warning("purchase_pool_timeout")
+        logger.warning("reservation_pool_timeout")
         raise HTTPException(
             status_code=503,
             detail="service unavailable",

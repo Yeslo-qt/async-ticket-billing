@@ -18,7 +18,7 @@ class EventState:
 
 
 class EventRepository:
-    """SQL access to ticket events and inventory decrements."""
+    """SQL access to events and capacity decrements."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
